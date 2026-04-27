@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>World Data 2023</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600&family=Inter:wght@300;400;500&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f1117;
+    --surface: #181c27;
+    --border: #252a38;
+    --text: #e8eaf0;
+    --muted: #6b7280;
+    --accent: #f4845f;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --serif: 'Playfair Display', Georgia, serif;
+    --sans: 'Inter', sans-serif;
+  }
+
+  body {
+    background: var(--bg);
+    font-family: var(--sans);
+    color: var(--text);
+    min-height: 100vh;
+  }
+
+  header {
+    padding: 2.5rem 3rem 2rem;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+
+  header h1 {
+    font-family: var(--serif);
+    font-size: 2.2rem;
+    font-weight: 400;
+    line-height: 1.15;
+  }
+
+  header h1 span { color: var(--accent); }
+
+  header p {
+    font-size: 0.75rem;
+    color: var(--muted);
+    text-align: right;
+    line-height: 2;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+  }
+
+  .panel {
+    background: var(--surface);
+    padding: 1.8rem 2rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    min-height: 400px;
+  }
+
+  .panel h2 {
+    font-family: var(--serif);
+    font-size: 1rem;
+    font-weight: 400;
+    margin-bottom: 0.2rem;
+  }
+
+  .panel p {
+    font-size: 0.7rem;
+    color: var(--muted);
+    margin-bottom: 1.2rem;
+  }
+
+  .chart { flex: 1; width: 100%; }
+
+  .axis line, .axis path { stroke: var(--border); }
+  .axis text { fill: var(--muted); font-size: 10px; font-family: var(--sans); }
+  .grid-line line { stroke: var(--border); stroke-dasharray: 3 3; }
+  .grid-line path { stroke: none; }
+
+  #tooltip {
+    position: fixed;
+    pointer-events: none;
+    background: #1e2435;
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    opacity: 0;
+    transition: opacity 0.1s;
+    z-index: 999;
+    line-height: 1.6;
+    max-width: 200px;
+  }
+
+  @media (max-width: 700px) {
+    .grid { grid-template-columns: 1fr; }
+    header { flex-direction: column; gap: 1rem; align-items: flex-start; }
+    header p { text-align: left; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>World Data<br><span>2023</span></h1>
+  <p>Source: Kaggle — Countries of the World 2023<br>
+     195 countries · 4 interactive visualizations</p>
+</header>
+
+<div class="grid">
+  <div class="panel">
+    <h2>Wealth vs. Longevity</h2>
+    <p>GDP vs Life Expectancy · bubble size = population · hover for details</p>
+    <div class="chart" id="scatter"></div>
+  </div>
+  <div class="panel">
+    <h2>Top 15 CO₂ Emitters</h2>
+    <p>Total CO₂ emissions by country · thousands of tons</p>
+    <div class="chart" id="bar"></div>
+  </div>
+  <div class="panel">
+    <h2>Top 15 Economies</h2>
+    <p>GDP in USD · ranked by size</p>
+    <div class="chart" id="gdpbar"></div>
+  </div>
+  <div class="panel">
+    <h2>World Population Map</h2>
+    <p>Each dot = one country · position = coordinates · size = population</p>
+    <div class="chart" id="map"></div>
+  </div>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+const tip = document.getElementById('tooltip');
+const show = (html, e) => { tip.innerHTML = html; tip.style.opacity = 1; move(e); };
+const move = e => {
+  tip.style.left = Math.min(e.clientX + 14, window.innerWidth - 210) + 'px';
+  tip.style.top  = (e.clientY - 10) + 'px';
+};
+const hide = () => tip.style.opacity = 0;
+
+const clean = str => {
+  if (!str) return null;
+  const n = parseFloat(str.toString().replace(/[$,%\s]/g,'').replace(/,/g,''));
+  return isNaN(n) ? null : n;
+};
+
+d3.csv('world-data-2023.csv').then(raw => {
+  const data = raw.map(d => ({
+    country:    d['Country'],
+    gdp:        clean(d['GDP']),
+    life:       clean(d['Life expectancy']),
+    co2:        clean(d['Co2-Emissions']),
+    pop:        clean(d['Population']),
+    lat:        clean(d['Latitude']),
+    lon:        clean(d['Longitude']),
+    urban:      clean(d['Urban_population']),
+  })).filter(d => d.country);
+
+  scatter(data.filter(d => d.gdp && d.life && d.pop));
+  co2bar(data.filter(d => d.co2).sort((a,b)=>b.co2-a.co2).slice(0,15));
+  gdpBar(data.filter(d => d.gdp).sort((a,b)=>b.gdp-a.gdp).slice(0,15));
+  dotmap(data.filter(d => d.lat && d.lon && d.pop));
+});
+
+// ── 1. SCATTER ───────────────────────────────────────────────────────────────
+function scatter(data) {
+  const el = document.getElementById('scatter');
+  const W = el.clientWidth || 500, H = 340;
+  const m = {top:10,right:20,bottom:48,left:60};
+  const w = W-m.left-m.right, h = H-m.top-m.bottom;
+
+  const svg = d3.select('#scatter').append('svg').attr('width',W).attr('height',H);
+  const g = svg.append('g').attr('transform',`translate(${m.left},${m.top})`);
+
+  const x = d3.scaleLog().domain(d3.extent(data,d=>d.gdp)).nice().range([0,w]);
+  const y = d3.scaleLinear().domain([40, d3.max(data,d=>d.life)]).nice().range([h,0]);
+  const r = d3.scaleSqrt().domain([0,d3.max(data,d=>d.pop)]).range([2,28]);
+
+  g.append('g').attr('class','grid-line').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
+  g.append('g').attr('class','axis').attr('transform',`translate(0,${h})`).call(d3.axisBottom(x).ticks(5,'$.2s'));
+  g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(5));
+
+  g.append('text').attr('x',w/2).attr('y',h+40).attr('text-anchor','middle')
+    .style('font-size','10px').style('fill','var(--muted)').text('GDP (log scale)');
+  g.append('text').attr('transform','rotate(-90)').attr('x',-h/2).attr('y',-48)
+    .attr('text-anchor','middle').style('font-size','10px').style('fill','var(--muted)').text('Life Expectancy (yrs)');
+
+  g.selectAll('circle').data(data).join('circle')
+    .attr('cx',d=>x(d.gdp)).attr('cy',d=>y(d.life)).attr('r',d=>r(d.pop))
+    .attr('fill','var(--blue)').attr('fill-opacity',0.35)
+    .attr('stroke','var(--blue)').attr('stroke-width',0.8)
+    .style('cursor','pointer')
+    .on('mousemove',(e,d)=>show(`<strong>${d.country}</strong><br>GDP: $${d3.format(',.0f')(d.gdp)}<br>Life exp: ${d.life} yrs<br>Pop: ${d3.format('.2s')(d.pop)}`,e))
+    .on('mousemove',function(e,d){
+      d3.select(this).attr('stroke','var(--accent)').attr('stroke-width',2);
+      show(`<strong>${d.country}</strong><br>GDP: $${d3.format(',.0f')(d.gdp)}<br>Life exp: ${d.life} yrs<br>Pop: ${d3.format('.2s')(d.pop)}`,e);
+    })
+    .on('mouseleave',function(){
+      d3.select(this).attr('stroke','var(--blue)').attr('stroke-width',0.8);
+      hide();
+    });
+}
+
+// ── 2. CO2 BAR ───────────────────────────────────────────────────────────────
+function co2bar(data) {
+  const el = document.getElementById('bar');
+  const W = el.clientWidth || 500, H = 340;
+  const m = {top:20,right:20,bottom:10,left:120};
+  const w = W-m.left-m.right, h = H-m.top-m.bottom;
+
+  const svg = d3.select('#bar').append('svg').attr('width',W).attr('height',H);
+  const g = svg.append('g').attr('transform',`translate(${m.left},${m.top})`);
+
+  const y = d3.scaleBand().domain(data.map(d=>d.country)).range([0,h]).padding(0.25);
+  const x = d3.scaleLinear().domain([0,d3.max(data,d=>d.co2)]).nice().range([0,w]);
+
+  g.append('g').attr('class','grid-line').call(d3.axisTop(x).tickSize(-h).tickFormat(''));
+  g.append('g').attr('class','axis').call(d3.axisLeft(y).tickSize(0)).select('.domain').remove();
+  g.append('g').attr('class','axis').call(d3.axisTop(x).ticks(4,',.0s'));
+
+  g.selectAll('rect').data(data).join('rect')
+    .attr('y',d=>y(d.country)).attr('height',y.bandwidth())
+    .attr('x',0).attr('width',d=>x(d.co2))
+    .attr('fill',(d,i)=>i===0?'var(--accent)':'var(--blue)')
+    .attr('fill-opacity',(d,i)=>1-i*0.04)
+    .style('cursor','pointer')
+    .on('mousemove',(e,d)=>show(`<strong>${d.country}</strong><br>CO₂: ${d3.format(',.0f')(d.co2)} kt`,e))
+    .on('mouseleave',hide);
+}
+
+// ── 3. GDP BAR ───────────────────────────────────────────────────────────────
+function gdpBar(data) {
+  const el = document.getElementById('gdpbar');
+  const W = el.clientWidth || 500, H = 340;
+  const m = {top:20,right:20,bottom:10,left:120};
+  const w = W-m.left-m.right, h = H-m.top-m.bottom;
+
+  const svg = d3.select('#gdpbar').append('svg').attr('width',W).attr('height',H);
+  const g = svg.append('g').attr('transform',`translate(${m.left},${m.top})`);
+
+  const y = d3.scaleBand().domain(data.map(d=>d.country)).range([0,h]).padding(0.25);
+  const x = d3.scaleLinear().domain([0,d3.max(data,d=>d.gdp)]).nice().range([0,w]);
+
+  g.append('g').attr('class','grid-line').call(d3.axisTop(x).tickSize(-h).tickFormat(''));
+  g.append('g').attr('class','axis').call(d3.axisLeft(y).tickSize(0)).select('.domain').remove();
+  g.append('g').attr('class','axis').call(d3.axisTop(x).ticks(4,'$.2s'));
+
+  g.selectAll('rect').data(data).join('rect')
+    .attr('y',d=>y(d.country)).attr('height',y.bandwidth())
+    .attr('x',0).attr('width',d=>x(d.gdp))
+    .attr('fill',(d,i)=>i===0?'var(--green)':'var(--blue)')
+    .attr('fill-opacity',(d,i)=>1-i*0.04)
+    .style('cursor','pointer')
+    .on('mousemove',(e,d)=>show(`<strong>${d.country}</strong><br>GDP: $${d3.format(',.0f')(d.gdp)}`,e))
+    .on('mouseleave',hide);
+}
+
+// ── 4. DOT MAP ───────────────────────────────────────────────────────────────
+function dotmap(data) {
+  const el = document.getElementById('map');
+  const W = el.clientWidth || 500, H = 340;
+  const m = {top:10,right:10,bottom:20,left:10};
+  const w = W-m.left-m.right, h = H-m.top-m.bottom;
+
+  const svg = d3.select('#map').append('svg').attr('width',W).attr('height',H);
+  const g = svg.append('g').attr('transform',`translate(${m.left},${m.top})`);
+
+  // Simple equirectangular projection manually
+  const x = d3.scaleLinear().domain([-180,180]).range([0,w]);
+  const y = d3.scaleLinear().domain([-90,90]).range([h,0]);
+  const r = d3.scaleSqrt().domain([0,d3.max(data,d=>d.pop)]).range([2,22]);
+  const color = d3.scaleSequential(d3.interpolateYlOrRd).domain([0,d3.max(data,d=>d.pop)]);
+
+  // Faint grid lines for lat/lon feel
+  [-60,-30,0,30,60].forEach(lat => {
+    g.append('line').attr('x1',0).attr('x2',w)
+      .attr('y1',y(lat)).attr('y2',y(lat))
+      .attr('stroke','var(--border)').attr('stroke-width',0.5);
+  });
+  [-120,-60,0,60,120].forEach(lon => {
+    g.append('line').attr('x1',x(lon)).attr('x2',x(lon))
+      .attr('y1',0).attr('y2',h)
+      .attr('stroke','var(--border)').attr('stroke-width',0.5);
+  });
+
+  g.selectAll('circle').data(data).join('circle')
+    .attr('cx',d=>x(d.lon)).attr('cy',d=>y(d.lat))
+    .attr('r',d=>r(d.pop))
+    .attr('fill',d=>color(d.pop)).attr('fill-opacity',0.7)
+    .attr('stroke','#fff').attr('stroke-width',0.3)
+    .style('cursor','pointer')
+    .on('mousemove',(e,d)=>show(`<strong>${d.country}</strong><br>Pop: ${d3.format(',.0f')(d.pop)}`,e))
+    .on('mouseleave',hide);
+
+  // Axis labels
+  g.append('text').attr('x',w/2).attr('y',h+16).attr('text-anchor','middle')
+    .style('font-size','10px').style('fill','var(--muted)').text('Longitude');
+}
+</script>
+</body>
+</html>
